@@ -1,6 +1,8 @@
 package app.cash.sqldelight.intellij.inspections
 
 import app.cash.sqldelight.intellij.SqlDelightFixtureTestCase
+import app.cash.sqldelight.intellij.inspections.suppression.SqlDelightSuppressInspectionQuickFix
+import com.intellij.openapi.command.WriteCommandAction
 
 class TableScanInspectionTest : SqlDelightFixtureTestCase() {
   fun testHighlightsOnlyTheFilter() {
@@ -158,6 +160,65 @@ class TableScanInspectionTest : SqlDelightFixtureTestCase() {
       SELECT * FROM person WHERE name = ? UNION SELECT * FROM person WHERE name = ?;
       """,
     )
+  }
+
+  fun testSuppressActionInsertsCommentBeforeQueryName() {
+    val inspection = TableScanInspection()
+    myFixture.enableInspections(inspection)
+    val file = myFixture.configureByText(
+      "Queries.sq",
+      """
+      CREATE TABLE person (name TEXT);
+
+      byName:
+      SELECT * FROM person WHERE <caret>name = ?;
+      """.trimIndent(),
+    )
+    val element = file.findElementAt(myFixture.caretOffset)!!
+    val fix = inspection.getBatchSuppressActions(element)
+      .filterIsInstance<SqlDelightSuppressInspectionQuickFix>().single()
+    WriteCommandAction.runWriteCommandAction(project) { fix.invoke(project, element) }
+
+    myFixture.checkResult(
+      """
+      CREATE TABLE person (name TEXT);
+
+      -- noinspection TableScan
+      byName:
+      SELECT * FROM person WHERE name = ?;
+      """.trimIndent(),
+    )
+    myFixture.checkHighlighting()
+  }
+
+  fun testSkipsMigrations() {
+    myFixture.enableInspections(TableScanInspection())
+    myFixture.configureByText(
+      "1.sqm",
+      """
+      CREATE TABLE person (name TEXT);
+      SELECT * FROM person WHERE name = 'Jane';
+      """.trimIndent(),
+    )
+    myFixture.checkHighlighting()
+  }
+
+  fun testSkipsUnresolvedColumnsAndIncompleteFilters() {
+    myFixture.enableInspections(TableScanInspection())
+    myFixture.configureByText(
+      "Queries.sq",
+      """
+      CREATE TABLE person (name TEXT);
+
+      unknown:
+      SELECT * FROM person WHERE missing = ?;
+
+      incomplete:
+      SELECT * FROM person WHERE name = ;
+      """.trimIndent(),
+    )
+    val highlights = myFixture.doHighlighting()
+    assertTrue(highlights.none { it.description == "This filter may cause a full table scan" })
   }
 
   private fun checkQueries(sql: String) {
