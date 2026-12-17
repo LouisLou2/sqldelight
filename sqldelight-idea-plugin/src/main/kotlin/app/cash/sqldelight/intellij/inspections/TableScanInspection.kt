@@ -67,8 +67,8 @@ internal class TableScanInspection : LocalInspectionTool() {
         val column = expr.equalityColumn() ?: return false
         if (column.parent != table || column.hasKey()) return false
         val name = column.columnName.name
-        if (table.tableConstraintList.any { it.indexedColumnList.startsWithColumn(name) }) return false
-        return indexes[table.tableName.name].orEmpty().none { it.indexedColumnList.startsWithColumn(name) }
+        if (table.tableConstraintList.any { it.indexedColumnList.leadingColumnName() == name }) return false
+        return indexes[table.tableName.name].orEmpty().none { it.indexedColumnList.leadingColumnName() == name }
       }
     }
   }
@@ -94,6 +94,5 @@ internal class TableScanInspection : LocalInspectionTool() {
     it.childOfType(SqlTypes.PRIMARY) != null || it.childOfType(SqlTypes.UNIQUE) != null
   }
 
-  private fun List<SqlIndexedColumn>.startsWithColumn(name: String) =
-    (firstOrNull()?.expr as? SqlColumnExpr)?.columnName?.name == name
+  private fun List<SqlIndexedColumn>.leadingColumnName() = (firstOrNull()?.expr as? SqlColumnExpr)?.columnName?.name
 }
