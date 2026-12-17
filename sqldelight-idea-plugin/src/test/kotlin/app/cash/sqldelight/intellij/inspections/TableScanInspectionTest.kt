@@ -72,6 +72,94 @@ class TableScanInspectionTest : SqlDelightFixtureTestCase() {
     )
   }
 
+  fun testResolvesIndexesAcrossFilesAndKeepsTablesSeparate() {
+    myFixture.addFileToProject(
+      "Schema.sq",
+      """
+      CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+      CREATE TABLE team (id INTEGER PRIMARY KEY, name TEXT);
+      """.trimIndent(),
+    )
+    myFixture.addFileToProject("Indexes.sq", "CREATE INDEX person_name ON person(name);")
+    checkQueries(
+      """
+      byPerson:
+      SELECT * FROM person WHERE name = ?;
+
+      byTeam:
+      SELECT * FROM team WHERE <warning descr="This filter may cause a full table scan">name = ?</warning>;
+      """,
+    )
+  }
+
+  fun testSuppressionAppliesToOneNamedStatement() {
+    checkQueries(
+      """
+      CREATE TABLE person (name TEXT);
+
+      -- noinspection TableScan
+      suppressed:
+      SELECT * FROM person WHERE name = ?;
+
+      byName:
+      SELECT * FROM person WHERE <warning descr="This filter may cause a full table scan">name = ?</warning>;
+      """,
+    )
+  }
+
+  fun testSkipsUnsupportedFilters() {
+    checkQueries(
+      """
+      CREATE TABLE person (name TEXT, city TEXT);
+
+      allPeople:
+      SELECT * FROM person;
+
+      either:
+      SELECT * FROM person WHERE name = ? OR city = ?;
+
+      notEqual:
+      SELECT * FROM person WHERE name != ?;
+
+      different:
+      SELECT * FROM person WHERE city <> 'London';
+
+      nullName:
+      SELECT * FROM person WHERE name = NULL;
+
+      byExpression:
+      SELECT * FROM person WHERE lower(name) = ?;
+
+      byColumn:
+      SELECT * FROM person WHERE name = city;
+      """,
+    )
+  }
+
+  fun testSkipsJoinsViewsAndSubqueries() {
+    checkQueries(
+      """
+      CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+      CREATE VIEW names AS SELECT name FROM person WHERE name = 'Jane';
+
+      fromView:
+      SELECT * FROM names WHERE name = ?;
+
+      joined:
+      SELECT a.id FROM person a JOIN person b ON a.id = b.id WHERE a.name = ?;
+
+      nested:
+      SELECT * FROM person WHERE id IN (SELECT id FROM person WHERE name = ?);
+
+      fromCte:
+      WITH people AS (SELECT * FROM person WHERE name = ?) SELECT * FROM people WHERE name = ?;
+
+      combined:
+      SELECT * FROM person WHERE name = ? UNION SELECT * FROM person WHERE name = ?;
+      """,
+    )
+  }
+
   private fun checkQueries(sql: String) {
     myFixture.enableInspections(TableScanInspection())
     myFixture.configureByText("Queries.sq", sql.trimIndent())
