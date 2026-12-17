@@ -213,6 +213,14 @@
         enabledByDefault="false"
         language="SqlDelight"
         level="WARNING"
+        implementationClass="app.cash.sqldelight.intellij.inspections.TableScanInspection"
+        displayName="Possible full table scan"
+        groupName="SqlDelight"/>
+
+    <localInspection
+        enabledByDefault="false"
+        language="SqlDelight"
+        level="WARNING"
         implementationClass="app.cash.sqldelight.intellij.inspections.MissingWhereInspection"
         displayName="Missing where clause on DELETE or UPDATE statement"
         groupName="SqlDelight"/>
