@@ -2,6 +2,7 @@ package app.cash.sqldelight.intellij.inspections
 
 import app.cash.sqldelight.core.lang.SqlDelightQueriesFile
 import app.cash.sqldelight.core.lang.util.childOfType
+import com.alecstrong.sql.psi.core.psi.SqlBinaryAndExpr
 import com.alecstrong.sql.psi.core.psi.SqlBinaryEqualityExpr
 import com.alecstrong.sql.psi.core.psi.SqlBindExpr
 import com.alecstrong.sql.psi.core.psi.SqlColumnDef
@@ -11,6 +12,7 @@ import com.alecstrong.sql.psi.core.psi.SqlCreateTableStmt
 import com.alecstrong.sql.psi.core.psi.SqlExpr
 import com.alecstrong.sql.psi.core.psi.SqlIndexedColumn
 import com.alecstrong.sql.psi.core.psi.SqlLiteralExpr
+import com.alecstrong.sql.psi.core.psi.SqlParenExpr
 import com.alecstrong.sql.psi.core.psi.SqlStmt
 import com.alecstrong.sql.psi.core.psi.SqlStmtList
 import com.alecstrong.sql.psi.core.psi.SqlTypes
@@ -28,28 +30,41 @@ internal class TableScanInspection : LocalInspectionTool() {
   ): PsiElementVisitor = ensureReady(session.file) {
     if (sqlDelightFile !is SqlDelightQueriesFile) return PsiElementVisitor.EMPTY_VISITOR
 
-    val indexes by lazy {
-      sqlDelightFile.schema(SqlCreateIndexStmt::class).groupBy { it.tableName?.name }
-    }
-
     object : SqlVisitor() {
-      override fun visitStmt(o: SqlStmt) = ignoreInvalidElements {
-        if (o.parent !is SqlStmtList) return@ignoreInvalidElements
-        val query = o.compoundSelectStmt ?: return@ignoreInvalidElements
-        if (query.withClause != null) return@ignoreInvalidElements
-        val select = query.selectStmtList.singleOrNull() ?: return@ignoreInvalidElements
-        if (select.childOfType(SqlTypes.WHERE) == null) return@ignoreInvalidElements
-        val where = select.exprList.singleOrNull() ?: return@ignoreInvalidElements
-        val source = select.joinClause?.tableOrSubqueryList?.singleOrNull() ?: return@ignoreInvalidElements
-        val table = source.tableName?.reference?.resolve()?.parent as? SqlCreateTableStmt ?: return@ignoreInvalidElements
-        val column = where.equalityColumn() ?: return@ignoreInvalidElements
-        if (column.parent != table || column.hasKey()) return@ignoreInvalidElements
+      private val indexes by lazy {
+        sqlDelightFile.schema(SqlCreateIndexStmt::class).groupBy { it.tableName?.name }
+      }
 
+      override fun visitStmt(o: SqlStmt) = ignoreInvalidElements { check(o) }
+
+      private fun check(stmt: SqlStmt) {
+        if (stmt.parent !is SqlStmtList) return
+        val query = stmt.compoundSelectStmt ?: return
+        if (query.withClause != null) return
+        val select = query.selectStmtList.singleOrNull() ?: return
+        if (select.childOfType(SqlTypes.WHERE) == null) return
+        val where = select.exprList.singleOrNull() ?: return
+        val source = select.joinClause?.tableOrSubqueryList?.singleOrNull() ?: return
+        val table = source.tableName?.reference?.resolve()?.parent as? SqlCreateTableStmt ?: return
+
+        if (isUnindexedFilter(where, table)) {
+          holder.registerProblem(where, "This filter may cause a full table scan")
+        }
+      }
+
+      private fun isUnindexedFilter(expr: SqlExpr, table: SqlCreateTableStmt): Boolean {
+        if (expr is SqlParenExpr) return isUnindexedFilter(expr.expr ?: return false, table)
+        if (expr is SqlBinaryAndExpr) {
+          // An index on either side can narrow the search for the entire conjunction.
+          val terms = expr.getExprList()
+          return terms.size == 2 && terms.all { isUnindexedFilter(it, table) }
+        }
+
+        val column = expr.equalityColumn() ?: return false
+        if (column.parent != table || column.hasKey()) return false
         val name = column.columnName.name
-        if (table.tableConstraintList.any { it.indexedColumnList.startsWithColumn(name) }) return@ignoreInvalidElements
-        if (indexes[table.tableName.name].orEmpty().any { it.indexedColumnList.startsWithColumn(name) }) return@ignoreInvalidElements
-
-        holder.registerProblem(where, "This filter may cause a full table scan")
+        if (table.tableConstraintList.any { it.indexedColumnList.startsWithColumn(name) }) return false
+        return indexes[table.tableName.name].orEmpty().none { it.indexedColumnList.startsWithColumn(name) }
       }
     }
   }

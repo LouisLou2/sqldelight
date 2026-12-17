@@ -1,7 +1,8 @@
 <html>
 <body>
-Reports single-table SELECT queries that filter by equality on a column that does not
-lead a declared index, primary key or unique constraint.
-The database may choose a different plan. Use EXPLAIN to check the query plan.
+Reports single-table SELECT queries that compare columns to parameters or literals
+using equality, optionally combined with AND, when none of those columns leads
+a declared index, primary key or unique constraint.
+<p>This inspection does not run the query. Use EXPLAIN to check the database's query plan.</p>
 </body>
 </html>

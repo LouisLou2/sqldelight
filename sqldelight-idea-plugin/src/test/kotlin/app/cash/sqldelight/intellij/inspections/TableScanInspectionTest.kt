@@ -51,6 +51,27 @@ class TableScanInspectionTest : SqlDelightFixtureTestCase() {
     )
   }
 
+  fun testChecksConjunctionsAsOneFilter() {
+    checkQueries(
+      """
+      CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT, city TEXT, team TEXT);
+      CREATE INDEX team_index ON person(team);
+
+      byNameAndCity:
+      SELECT * FROM person WHERE <warning descr="This filter may cause a full table scan">(name = ?) AND city = ?</warning>;
+
+      byIdAndCity:
+      SELECT * FROM person WHERE id = ? AND city = ?;
+
+      byTeam:
+      SELECT * FROM person WHERE name = ? AND (city = ? AND team = ?);
+
+      mixed:
+      SELECT * FROM person WHERE name = ? AND city LIKE ?;
+      """,
+    )
+  }
+
   private fun checkQueries(sql: String) {
     myFixture.enableInspections(TableScanInspection())
     myFixture.configureByText("Queries.sq", sql.trimIndent())
