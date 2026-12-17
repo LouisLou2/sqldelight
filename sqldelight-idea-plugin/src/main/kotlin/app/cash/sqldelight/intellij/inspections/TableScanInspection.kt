@@ -38,13 +38,14 @@ internal class TableScanInspection : LocalInspectionTool() {
       override fun visitStmt(o: SqlStmt) = ignoreInvalidElements { check(o) }
 
       private fun check(stmt: SqlStmt) {
-        if (stmt.parent !is SqlStmtList) return
+        if (stmt.parent !is SqlStmtList || stmt.childOfType(SqlTypes.EXPLAIN) != null) return
         val query = stmt.compoundSelectStmt ?: return
         if (query.withClause != null) return
         val select = query.selectStmtList.singleOrNull() ?: return
         if (select.childOfType(SqlTypes.WHERE) == null) return
         val where = select.exprList.singleOrNull() ?: return
         val source = select.joinClause?.tableOrSubqueryList?.singleOrNull() ?: return
+        if (source.childOfType(SqlTypes.INDEXED) != null) return
         val table = source.tableName?.reference?.resolve()?.parent as? SqlCreateTableStmt ?: return
 
         if (isUnindexedFilter(where, table)) {
@@ -53,7 +54,10 @@ internal class TableScanInspection : LocalInspectionTool() {
       }
 
       private fun isUnindexedFilter(expr: SqlExpr, table: SqlCreateTableStmt): Boolean {
-        if (expr is SqlParenExpr) return isUnindexedFilter(expr.expr ?: return false, table)
+        if (expr is SqlParenExpr) {
+          val inner = expr.expr ?: return false
+          return isUnindexedFilter(inner, table)
+        }
         if (expr is SqlBinaryAndExpr) {
           // An index on either side can narrow the search for the entire conjunction.
           val terms = expr.getExprList()

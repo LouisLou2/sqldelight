@@ -221,6 +221,24 @@ class TableScanInspectionTest : SqlDelightFixtureTestCase() {
     assertTrue(highlights.none { it.description == "This filter may cause a full table scan" })
   }
 
+  fun testSkipsExplicitQueryPlansAndIndexHints() {
+    checkQueries(
+      """
+      CREATE TABLE person (name TEXT, city TEXT);
+      CREATE INDEX city_index ON person(city);
+
+      plan:
+      EXPLAIN QUERY PLAN SELECT * FROM person WHERE name = ?;
+
+      forceIndex:
+      SELECT * FROM person INDEXED BY city_index WHERE name = ?;
+
+      forceScan:
+      SELECT * FROM person NOT INDEXED WHERE name = ?;
+      """,
+    )
+  }
+
   private fun checkQueries(sql: String) {
     myFixture.enableInspections(TableScanInspection())
     myFixture.configureByText("Queries.sq", sql.trimIndent())
